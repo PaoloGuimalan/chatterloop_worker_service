@@ -17,7 +17,6 @@ import (
 	"worker_service/internal/middlewares"
 	"worker_service/internal/services/rabbitmq"
 	"worker_service/internal/startup"
-	"worker_service/maps"
 
 	"github.com/joho/godotenv"
 )
@@ -49,7 +48,6 @@ func main() {
 	mux.HandleFunc("/health", endpoints.HealthCheckHandler)
 	mux.HandleFunc("/status", endpoints.StatusHandler)
 	mux.HandleFunc("/version", endpoints.VersionHandler)
-	mux.Handle("/maps/", http.StripPrefix("/maps", maps.MapsHandler()))
 
 	server := &http.Server{
 		Addr:    ":8880",
