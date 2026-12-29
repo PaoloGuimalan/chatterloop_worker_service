@@ -20,6 +20,7 @@ type fanoutScope struct {
 	AuthorID, Kind, RealmID, CommunityID string
 	Live, Anonymous, Private             bool
 	IncludeEventConnections              bool
+	PageEventPost                       string
 	PostedAt                             time.Time
 }
 
@@ -148,7 +149,10 @@ func runPostFanout(ctx context.Context, store fanoutStore, job BulkFanoutPayload
 	if rowType == "" {
 		rowType = DefaultFanoutType
 	}
-	scope.IncludeEventConnections = job.NotifyEvent && rowType == DefaultFanoutType && scope.CommunityID == ""
+	scope.IncludeEventConnections = (job.NotifyEvent || job.IncludeEventConnections) && rowType == DefaultFanoutType && scope.CommunityID == ""
+	if job.NotifyEvent && rowType == DefaultFanoutType && scope.CommunityID == "" {
+		scope.PageEventPost = job.PostData.ID
+	}
 	followerID := scope.AuthorID
 	at := scope.PostedAt
 	if rowType == CommentFanoutType {
@@ -309,9 +313,13 @@ func (s postgresFanoutStore) recipientPage(ctx context.Context, scope fanoutScop
 		    UNION SELECT recipient COLLATE "C" FROM followers
 		    UNION SELECT (CASE WHEN c.action_by_id = $2 THEN c.involved_entity_id ELSE c.action_by_id END)::text COLLATE "C"
 		    FROM entity_connection c WHERE $5 AND $2 <> '' AND c.status AND (c.action_by_id=$2 OR c.involved_entity_id=$2)
+		    UNION SELECT m.entity_id::text COLLATE "C" FROM community_realm r
+		    JOIN community_member m ON m.realm_id=r.id JOIN entity_role role ON role.id=m.role_id AND role.realm_id=m.realm_id
+		    JOIN newsfeed_post p ON p.post_id=$6 AND p.entity_id=r.entity_id
+		    WHERE r.entity_id=$2 AND r.type='page' AND p.content_type='event' AND p.privacy_status='public'
 		)
 		SELECT recipient FROM recipients WHERE recipient > $3 COLLATE "C"
-		ORDER BY recipient LIMIT $4`, scope.RealmID, followerID, after, limit, scope.IncludeEventConnections)
+		ORDER BY recipient LIMIT $4`, scope.RealmID, followerID, after, limit, scope.IncludeEventConnections, scope.PageEventPost)
 	if err != nil {
 		return nil, err
 	}

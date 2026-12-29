@@ -80,13 +80,14 @@ type PostData struct {
 }
 
 type BulkFanoutPayload struct {
-	PostData        PostData  `json:"post_data"`
-	CurrentEntityID string    `json:"current_entity_id"`
-	Type            string    `json:"type"`
-	CommentID       string    `json:"comment_id,omitempty"`
-	AfterRecipient  string    `json:"after_recipient,omitempty"`
-	IndexedAt       time.Time `json:"indexed_at,omitempty"`
-	NotifyEvent     bool      `json:"notify_event,omitempty"`
+	PostData                PostData  `json:"post_data"`
+	CurrentEntityID         string    `json:"current_entity_id"`
+	Type                    string    `json:"type"`
+	CommentID               string    `json:"comment_id,omitempty"`
+	AfterRecipient          string    `json:"after_recipient,omitempty"`
+	IndexedAt               time.Time `json:"indexed_at,omitempty"`
+	NotifyEvent             bool      `json:"notify_event,omitempty"`
+	IncludeEventConnections bool      `json:"include_event_connections,omitempty"`
 }
 
 // Why a row is in someone's feed, stored as newsfeed_index.type and read back

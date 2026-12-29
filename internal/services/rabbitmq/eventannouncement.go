@@ -18,18 +18,17 @@ import (
 const eventPostNoticeType = "event_post_created"
 
 // Recheck the current announcement and audience after indexing a feed page.
-// Following an author can surface a public post, while its alert is limited to
-// accepted connections or the hosting community's current membership.
+// Personal announcements use the feed. An alert belongs to the hosting realm's audience.
 func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Time, feedRows []feedIndexRow) error {
 	ids := make([]string, 0, len(feedRows))
 	for _, row := range feedRows {
 		ids = append(ids, row.RecipientID)
 	}
 	rows, err := db.Query(ctx, `
-		SELECT DISTINCT recipient.id, s.host_entity_id, coalesce(host.type='community', false)
+		SELECT DISTINCT recipient.id, s.host_entity_id, host.type
 		FROM event_series s
 		JOIN community_realm event ON event.id=s.realm_id
-		LEFT JOIN community_realm host ON host.id=event.parent_id
+		JOIN community_realm host ON host.id=event.parent_id AND host.type IN ('community','page')
 		JOIN newsfeed_post p ON p.post_id=s.announcement_reference AND p.entity_id=s.host_entity_id
 		JOIN entity_entity recipient ON recipient.id=ANY($2::text[])
 		LEFT JOIN user_account u ON u.entity_id=recipient.id
@@ -42,14 +41,11 @@ func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Ti
 		  AND NOT EXISTS (SELECT 1 FROM entity_block b
 		    WHERE (b.blocker_id=recipient.id AND b.blocked_id IN (s.host_entity_id,event.created_by_id))
 		      OR (b.blocked_id=recipient.id AND b.blocker_id IN (s.host_entity_id,event.created_by_id)))
-		  AND ((host.type='community' AND EXISTS (SELECT 1 FROM community_member m JOIN entity_role role
-		        ON role.id=m.role_id AND role.realm_id=m.realm_id WHERE m.realm_id=host.id AND m.entity_id=recipient.id))
-		    OR ((host.id IS NULL OR host.type='page')
-		      AND (host.id IS NULL OR NOT host.is_private OR EXISTS (SELECT 1 FROM entity_follow f
-		        WHERE f.follower_id=recipient.id AND f.followee_id=host.entity_id AND f.status))
-		      AND EXISTS (SELECT 1 FROM entity_connection c WHERE c.status
+		  AND EXISTS (SELECT 1 FROM community_member m JOIN entity_role role
+		        ON role.id=m.role_id AND role.realm_id=m.realm_id WHERE m.realm_id=host.id AND m.entity_id=recipient.id)
+		  AND (p.privacy_status='public' OR EXISTS (SELECT 1 FROM entity_connection c WHERE c.status
 		        AND ((c.action_by_id=recipient.id AND c.involved_entity_id=s.host_entity_id)
-		          OR (c.involved_entity_id=recipient.id AND c.action_by_id=s.host_entity_id)))))`, postID, ids)
+		          OR (c.involved_entity_id=recipient.id AND c.action_by_id=s.host_entity_id))))`, postID, ids)
 	if err != nil {
 		return err
 	}
@@ -60,13 +56,12 @@ func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Ti
 	metadata := map[string]any{"type": eventPostNoticeType, "post_id": postID}
 	const title = "New event"
 	for rows.Next() {
-		var id, sender string
-		var community bool
-		if err := rows.Scan(&id, &sender, &community); err != nil {
+		var id, sender, hostType string
+		if err := rows.Scan(&id, &sender, &hostType); err != nil {
 			return err
 		}
-		details = "A connection announced an event."
-		if community {
+		details = "Your page announced an event."
+		if hostType == "community" {
 			details = "Your community announced an event."
 			metadata["community_entity_id"] = sender
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -55,9 +56,11 @@ type ConversationNoticePayload struct {
 	ActorEntityID string `json:"actor_entity_id"`
 	// The line, already written by the publisher - the same arrangement as
 	// send_email, so its wording lives in one place.
-	Text    string `json:"text"`
-	Push    bool   `json:"push"`
-	EventID string `json:"event_id,omitempty"`
+	Text         string    `json:"text"`
+	Push         bool      `json:"push"`
+	EventID      string    `json:"event_id,omitempty"`
+	EventVersion time.Time `json:"event_version,omitempty"`
+	Event        bson.M    `json:"event,omitempty"`
 }
 
 const eventContactsList = "contactslist"
@@ -109,14 +112,15 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 		return err
 	}
 	var members []string
+	var scopeTx pgx.Tx
 	conversationType := "single"
 	conversationName := ""
 	if isRealm {
-		scopeTx, err := pool.Begin(ctx)
+		scopeTx, err = pool.Begin(ctx)
 		if err != nil {
 			return err
 		}
-		defer scopeTx.Rollback(ctx) // Read locks only; Mongo remains the existing write path.
+		defer scopeTx.Rollback(ctx)
 		if err := realmlifecycle.LockActiveScopes(ctx, scopeTx, p.ConversationID, p.ActorEntityID); err != nil {
 			if errors.Is(err, realmlifecycle.ErrScopeUnavailable) {
 				return nil
@@ -141,7 +145,7 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 		members, conversationType = conversationFacts(ctx, p.ConversationID)
 	}
 
-	if len(members) == 0 {
+	if len(members) == 0 && (!isRealm || p.EventID == "") {
 		// A deleted realm must not be recreated as a direct conversation by a
 		// delayed join notice. Existing direct conversations retain their members.
 		return nil
@@ -171,38 +175,19 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 			return fmt.Errorf("could not store the notice: %w", err)
 		}
 	} else {
-		if !isRealm || conversationType != "group" || !containsEntity(members, p.ActorEntityID) {
+		if !isRealm || conversationType != "group" || p.EventVersion.IsZero() || p.Event["id"] != p.EventID {
 			return nil
 		}
-		var allowed bool
-		if err := pool.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM event_series s JOIN community_realm r ON r.id=s.realm_id
-			  WHERE s.realm_id=$1 AND r.parent_id=$2 AND r.created_by_id=$3 AND r.is_active
-			    AND r.deletion_requested_at IS NULL AND s.canceled_at IS NULL AND s.access<>'only_me'
-			    AND s.announcement_status='pending')`, p.EventID, p.ConversationID, p.ActorEntityID).Scan(&allowed); err != nil {
-			return err
-		}
-		if !allowed {
-			return nil
-		}
-		messageID = "event-" + p.EventID
-		document["messageID"] = messageID
-		document["pendingID"] = messageID
-		document["content"] = bson.M{"event_id": p.EventID, "text": p.Text}
-		document["messageType"] = "event"
-		key := sha256.Sum256([]byte(messageID))
-		var documentID primitive.ObjectID
-		copy(documentID[:], key[:len(documentID)])
-		saved, err := messages.UpdateOne(ctx, bson.M{"_id": documentID}, bson.M{"$setOnInsert": document}, options.Update().SetUpsert(true))
+		var inserted, changed bool
+		messageID, inserted, changed, err = saveEventConversationNotice(ctx, scopeTx, messages, p, document,
+			containsEntity(members, p.ActorEntityID))
 		if err != nil {
 			return err
 		}
-		if _, err := pool.Exec(ctx, `
-			UPDATE event_series SET announcement_status='published', announcement_reference=$2
-			WHERE realm_id=$1 AND announcement_status='pending'`, p.EventID, messageID); err != nil {
-			return err
-		}
-		if saved.UpsertedCount == 0 {
+		if !inserted {
+			if changed {
+				publishNoticeMessages(ctx, p, members)
+			}
 			return nil
 		}
 	}
@@ -210,13 +195,7 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 	saveNoticeConversation(ctx, p, messageID, conversationType, members, now)
 	unarchiveForEveryone(ctx, p.ConversationID)
 
-	publishToEntities(ctx, members, eventMessagesList, map[string]any{
-		"status": true, "auth": true, "onseen": false, "result": "",
-		"message": map[string]any{
-			"conversationID": p.ConversationID,
-			"entityID":       p.ActorEntityID,
-		},
-	})
+	publishNoticeMessages(ctx, p, members)
 	publishToEntities(ctx, members, eventContactsList, map[string]any{
 		"status": true, "auth": true, "result": "",
 		"message": p.Text,
@@ -230,6 +209,90 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 		}
 	}
 	return nil
+}
+
+func saveEventConversationNotice(ctx context.Context, tx pgx.Tx, messages *mongo.Collection, p ConversationNoticePayload, document bson.M, actorInGroup bool) (string, bool, bool, error) {
+	var eventID string
+	err := tx.QueryRow(ctx, `SELECT id FROM community_realm WHERE id=$1 AND parent_id=$2 AND created_by_id=$3
+		AND type='event' AND is_active AND deletion_requested_at IS NULL FOR UPDATE`, p.EventID, p.ConversationID,
+		p.ActorEntityID).Scan(&eventID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, false, nil
+	}
+	if err != nil {
+		return "", false, false, err
+	}
+	var access string
+	var canceled, published bool
+	err = tx.QueryRow(ctx, `
+		SELECT s.access, s.canceled_at IS NOT NULL, s.announcement_reference IS NOT NULL FROM event_series s
+		WHERE s.realm_id=$1 AND s.access<>'only_me' AND s.announcement_status='pending' AND s.updated_at=$2
+		  AND EXISTS (SELECT 1 FROM core_variable WHERE key='features' AND value #> '{calendar,enable}' = 'true'::jsonb)
+		FOR UPDATE`, eventID, p.EventVersion).Scan(&access, &canceled, &published)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, false, nil
+	}
+	if err != nil {
+		return "", false, false, err
+	}
+	if p.Event["access"] != access || (canceled && p.Event["status"] != "canceled") {
+		return "", false, false, nil
+	}
+	delete(p.Event, "external_meeting_url")
+	delete(p.Event, "conference")
+	p.Event["description"] = nil
+	p.Event["venue"] = nil
+	messageID := "event-" + p.EventID
+	document["messageID"] = messageID
+	document["pendingID"] = messageID
+	document["messageType"] = "event"
+	document["seeners"] = bson.A{p.ActorEntityID}
+	content := bson.M{"event_id": p.EventID, "text": p.Text, "event": p.Event}
+	key := sha256.Sum256([]byte(messageID))
+	var documentID primitive.ObjectID
+	copy(documentID[:], key[:len(documentID)])
+	filter := bson.M{"_id": documentID, "messageType": "event", "conversationID": p.ConversationID, "isDeleted": false}
+	update := bson.M{"$set": bson.M{"content": content}}
+	// First attempt an insert (idempotent if the message already exists), then update the existing content.
+	inserted := false
+	if actorInGroup && !canceled && !published {
+		document["content"] = content
+		saved, err := messages.UpdateOne(ctx, bson.M{"_id": documentID}, bson.M{"$setOnInsert": document}, options.Update().SetUpsert(true))
+		if err != nil {
+			return "", false, false, err
+		}
+		inserted = saved.UpsertedCount > 0
+	}
+	matched := inserted
+	if !inserted {
+		saved, err := messages.UpdateOne(ctx, filter, update)
+		if err != nil {
+			return "", false, false, err
+		}
+		matched = saved.MatchedCount > 0
+	}
+	status, reference := "none", ""
+	if matched {
+		status, reference = "published", messageID
+	}
+	if _, err := tx.Exec(ctx, `UPDATE event_series SET announcement_status=$2, announcement_reference=NULLIF($3,'') WHERE realm_id=$1`,
+		p.EventID, status, reference); err != nil {
+		return "", false, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", false, false, err
+	}
+	return messageID, inserted, matched, nil
+}
+
+func publishNoticeMessages(ctx context.Context, p ConversationNoticePayload, members []string) {
+	publishToEntities(ctx, members, eventMessagesList, map[string]any{
+		"status": true, "auth": true, "onseen": false, "result": "",
+		"message": map[string]any{
+			"conversationID": p.ConversationID,
+			"entityID":       p.ActorEntityID,
+		},
+	})
 }
 
 func containsEntity(members []string, entityID string) bool {
@@ -301,6 +364,10 @@ func saveNoticeConversation(ctx context.Context, p ConversationNoticePayload, me
 		return
 	}
 
+	messageType, seeners := "notif", bson.A{}
+	if p.EventID != "" {
+		messageType, seeners = "event", bson.A{p.ActorEntityID}
+	}
 	set := bson.M{
 		"conversationType": conversationType,
 		"senderType":       "user",
@@ -311,10 +378,9 @@ func saveNoticeConversation(ctx context.Context, p ConversationNoticePayload, me
 			// "text" here, "content" on the message - see updateConversationPreview.
 			"text":        p.Text,
 			"messageDate": at,
-			"messageType": "notif",
+			"messageType": messageType,
 			"isDeleted":   false,
-			// A new last message, seen by nobody yet.
-			"seeners": bson.A{},
+			"seeners":     seeners,
 		},
 		"updatedAt": at,
 	}
