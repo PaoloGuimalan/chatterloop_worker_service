@@ -2,6 +2,7 @@ package rabbitmq
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -53,8 +55,9 @@ type ConversationNoticePayload struct {
 	ActorEntityID string `json:"actor_entity_id"`
 	// The line, already written by the publisher - the same arrangement as
 	// send_email, so its wording lives in one place.
-	Text string `json:"text"`
-	Push bool   `json:"push"`
+	Text    string `json:"text"`
+	Push    bool   `json:"push"`
+	EventID string `json:"event_id,omitempty"`
 }
 
 const eventContactsList = "contactslist"
@@ -64,7 +67,7 @@ const eventContactsList = "contactslist"
 // Node's normalizeConversationType, plus its voice/page refusal.
 func noticeConversationType(realmType string) (string, bool) {
 	switch strings.ToLower(realmType) {
-	case "voice", "page", "community":
+	case "voice", "page", "community", "event":
 		return "", false
 	case "server":
 		return "channel", true
@@ -163,8 +166,45 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 		"isDeleted":        false,
 		"messageType":      "notif",
 	}
-	if _, err := messages.InsertOne(ctx, document); err != nil {
-		return fmt.Errorf("could not store the notice: %w", err)
+	if p.EventID == "" {
+		if _, err := messages.InsertOne(ctx, document); err != nil {
+			return fmt.Errorf("could not store the notice: %w", err)
+		}
+	} else {
+		if !isRealm || conversationType != "group" || !containsEntity(members, p.ActorEntityID) {
+			return nil
+		}
+		var allowed bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM event_series s JOIN community_realm r ON r.id=s.realm_id
+			  WHERE s.realm_id=$1 AND r.parent_id=$2 AND r.created_by_id=$3 AND r.is_active
+			    AND r.deletion_requested_at IS NULL AND s.canceled_at IS NULL AND s.access<>'only_me'
+			    AND s.announcement_status='pending')`, p.EventID, p.ConversationID, p.ActorEntityID).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return nil
+		}
+		messageID = "event-" + p.EventID
+		document["messageID"] = messageID
+		document["pendingID"] = messageID
+		document["content"] = bson.M{"event_id": p.EventID, "text": p.Text}
+		document["messageType"] = "event"
+		key := sha256.Sum256([]byte(messageID))
+		var documentID primitive.ObjectID
+		copy(documentID[:], key[:len(documentID)])
+		saved, err := messages.UpdateOne(ctx, bson.M{"_id": documentID}, bson.M{"$setOnInsert": document}, options.Update().SetUpsert(true))
+		if err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, `
+			UPDATE event_series SET announcement_status='published', announcement_reference=$2
+			WHERE realm_id=$1 AND announcement_status='pending'`, p.EventID, messageID); err != nil {
+			return err
+		}
+		if saved.UpsertedCount == 0 {
+			return nil
+		}
 	}
 
 	saveNoticeConversation(ctx, p, messageID, conversationType, members, now)
@@ -190,6 +230,15 @@ func PostConversationNotice(ctx context.Context, p ConversationNoticePayload) er
 		}
 	}
 	return nil
+}
+
+func containsEntity(members []string, entityID string) bool {
+	for _, member := range members {
+		if member == entityID {
+			return true
+		}
+	}
+	return false
 }
 
 type noticeRealm struct {

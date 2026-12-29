@@ -52,7 +52,6 @@ func (s SQLStore) purgePostBatch(ctx context.Context, ids []string) error {
 			`DELETE FROM newsfeed_commentreaction WHERE comment_id IN (SELECT comment_id FROM newsfeed_comment WHERE post_id=ANY($1::text[]))`,
 			`DELETE FROM newsfeed_commentpreviewcount WHERE comment_id IN (SELECT comment_id FROM newsfeed_comment WHERE post_id=ANY($1::text[]))`,
 			`DELETE FROM newsfeed_comment WHERE post_id=ANY($1::text[])`,
-			`DELETE FROM newsfeed_mapview WHERE post_id=ANY($1::text[])`,
 			`DELETE FROM newsfeed_reaction WHERE post_id=ANY($1::text[])`,
 			`DELETE FROM newsfeed_previewcount WHERE post_id=ANY($1::text[])`,
 			`DELETE FROM newsfeed_activitycount WHERE post_id=ANY($1::text[])`,

@@ -61,10 +61,14 @@ func (s SQLStore) LoadDeletionScope(ctx context.Context, job DeletionJob) (Delet
 	}
 	var ownsOutside bool
 	if root.Kind == "page" {
+		scopeIDs := make([]string, 0, len(nodes))
+		for _, node := range nodes {
+			scopeIDs = append(scopeIDs, node.ID)
+		}
 		err = s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM community_member m
 		 JOIN entity_role r ON r.id=m.role_id AND r.realm_id=m.realm_id
-		 WHERE m.entity_id=$1 AND m.realm_id<>$2 AND r.code='owner' AND r.is_default=TRUE)`,
-			root.EntityID, root.ID).Scan(&ownsOutside)
+		 WHERE m.entity_id=$1 AND NOT (m.realm_id=ANY($2::text[])) AND r.code='owner' AND r.is_default=TRUE)`,
+			root.EntityID, scopeIDs).Scan(&ownsOutside)
 		if err != nil {
 			return DeletionScope{}, err
 		}

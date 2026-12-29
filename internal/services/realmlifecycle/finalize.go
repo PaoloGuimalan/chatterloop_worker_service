@@ -84,6 +84,8 @@ func (s SQLStore) Finalize(ctx context.Context, scope DeletionScope) error {
 		{`DELETE FROM interests_entityinterestaffinity WHERE entity_id=ANY($1::text[])`, []any{current.EntityIDs}},
 		{`DELETE FROM interests_entityinterest WHERE entity_id=ANY($1::text[])`, []any{current.EntityIDs}},
 		{`UPDATE interests_entityinterest SET created_by_id=NULL WHERE created_by_id=ANY($1::text[])`, []any{current.EntityIDs}},
+		{`DELETE FROM map_item WHERE entity_id=ANY($1::text[])`, []any{current.EntityIDs}},
+		{`UPDATE map_place SET owner_id=NULL WHERE owner_id=ANY($1::text[])`, []any{current.EntityIDs}},
 		{`DELETE FROM newsfeed_postsave WHERE entity_id=ANY($1::text[])`, []any{current.EntityIDs}},
 		{`DELETE FROM newsfeed_postprivacy WHERE allowed_entity_id=ANY($1::text[])`, []any{current.EntityIDs}},
 		{`DELETE FROM newsfeed_posttag WHERE entity_id=ANY($1::text[])`, []any{current.EntityIDs}},
@@ -94,6 +96,14 @@ func (s SQLStore) Finalize(ctx context.Context, scope DeletionScope) error {
 		}
 	}
 	for _, node := range current.Nodes {
+		if node.Kind == "event" {
+			if _, err := tx.Exec(ctx, `DELETE FROM event_occurrence_override WHERE series_id=$1`, node.ID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM event_series WHERE realm_id=$1`, node.ID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM community_realm WHERE id=$1`, node.ID); err != nil {
 			return err
 		}
@@ -112,6 +122,16 @@ func (s SQLStore) removeUnreferencedEntities(ctx context.Context, ids, retained 
 	var predicates []string
 	for _, ref := range manifest {
 		if ref.Target == "entity_entity" {
+			if ref.Table == "event_series" {
+				// The worker can roll out before the Django event schema.
+				var schemaReady bool
+				if err := s.DB.QueryRow(ctx, `SELECT to_regclass('event_series') IS NOT NULL`).Scan(&schemaReady); err != nil {
+					return err
+				}
+				if !schemaReady {
+					continue
+				}
+			}
 			predicates = append(predicates, `NOT EXISTS(SELECT 1 FROM `+pgx.Identifier{ref.Table}.Sanitize()+` history WHERE history.`+pgx.Identifier{ref.Column}.Sanitize()+`=e.id)`)
 		}
 	}

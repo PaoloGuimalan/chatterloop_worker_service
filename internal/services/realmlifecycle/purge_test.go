@@ -14,7 +14,6 @@ func TestPurgePostsPostgresPreservesOutsideSourcesReportsAndExistingShareCounts(
 	 CREATE TABLE newsfeed_commentpreviewcount(comment_id text REFERENCES newsfeed_comment(comment_id));
 	 CREATE TABLE newsfeed_postscore(post_id text PRIMARY KEY REFERENCES newsfeed_post(post_id),shares_count int);
 	 CREATE TABLE newsfeed_activitycount(post_id text REFERENCES newsfeed_post(post_id),count_type text,count int);
-	 CREATE TABLE newsfeed_mapview(post_id text REFERENCES newsfeed_post(post_id));
 	 CREATE TABLE newsfeed_reaction(post_id text REFERENCES newsfeed_post(post_id));
 	 CREATE TABLE newsfeed_previewcount(post_id text REFERENCES newsfeed_post(post_id));
 	 CREATE TABLE newsfeed_postprivacy(post_id text REFERENCES newsfeed_post(post_id));

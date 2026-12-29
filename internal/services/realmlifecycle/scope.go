@@ -54,7 +54,8 @@ func BuildDeletionScope(job DeletionJob, root *RealmNode, nodes []RealmNode, own
 	if !matchingIntent(job, root) {
 		return scope, ErrIntentMismatch
 	}
-	if root.ParentID != "" && root.Kind != "group" && root.Kind != "channel" && root.Kind != "voice" {
+	if root.ParentID != "" && root.Kind != "group" && root.Kind != "channel" && root.Kind != "voice" &&
+		root.Kind != "event" && root.Kind != "conference" {
 		return scope, ErrInvalidScope
 	}
 	if root.Kind == "page" && ownsOutside {
@@ -87,13 +88,16 @@ func BuildDeletionScope(job DeletionJob, root *RealmNode, nodes []RealmNode, own
 			return ErrInvalidScope
 		}
 		switch node.Kind {
-		case "community", "page", "server", "group", "conference", "channel", "voice":
+		case "community", "page", "server", "group", "conference", "channel", "voice", "event":
 		default:
 			return fmt.Errorf("%w: unsupported kind %q", ErrInvalidScope, node.Kind)
 		}
 		for _, child := range children[id] {
 			kind := byID[child].Kind
-			if node.Kind != "server" || (kind != "group" && kind != "channel" && kind != "voice") {
+			serverRoom := node.Kind == "server" && (kind == "group" || kind == "channel" || kind == "voice")
+			hostedEvent := kind == "event" && (node.Kind == "community" || node.Kind == "page" || node.Kind == "group")
+			eventRoom := node.Kind == "event" && kind == "conference"
+			if !serverRoom && !hostedEvent && !eventRoom {
 				return ErrInvalidScope
 			}
 			if err := visit(child); err != nil {
@@ -104,7 +108,9 @@ func BuildDeletionScope(job DeletionJob, root *RealmNode, nodes []RealmNode, own
 		scope.Nodes = append(scope.Nodes, node)
 		scope.RealmIDs = append(scope.RealmIDs, node.ID)
 		scope.EntityIDs = append(scope.EntityIDs, node.EntityID)
-		scope.ConversationIDs = append(scope.ConversationIDs, node.RealmID)
+		if node.Kind != "event" {
+			scope.ConversationIDs = append(scope.ConversationIDs, node.RealmID)
+		}
 		if node.Kind == "community" {
 			scope.CommunityEntityIDs = append(scope.CommunityEntityIDs, node.EntityID)
 		}

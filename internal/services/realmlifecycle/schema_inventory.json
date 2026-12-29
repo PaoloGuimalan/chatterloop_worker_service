@@ -144,6 +144,24 @@
     "policy": "delete_structural_children_first"
   },
   {
+    "table": "event_series",
+    "column": "host_entity_id",
+    "target": "entity_entity",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "PROTECT",
+    "policy": "preserve_tombstone"
+  },
+  {
+    "table": "event_series",
+    "column": "realm_id",
+    "target": "community_realm",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
     "table": "entity_block",
     "column": "blocked_id",
     "target": "entity_entity",
@@ -432,13 +450,22 @@
     "policy": "delete_owned_reaction_and_recount"
   },
   {
-    "table": "newsfeed_mapview",
-    "column": "post_id",
-    "target": "newsfeed_post",
-    "target_column": "post_id",
+    "table": "map_item",
+    "column": "entity_id",
+    "target": "entity_entity",
+    "target_column": "id",
     "nullable": false,
     "on_delete": "CASCADE",
     "policy": "delete_scoped"
+  },
+  {
+    "table": "map_place",
+    "column": "owner_id",
+    "target": "entity_entity",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "detach_place_owner"
   },
   {
     "table": "newsfeed_post",

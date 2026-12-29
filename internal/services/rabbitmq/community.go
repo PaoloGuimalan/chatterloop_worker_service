@@ -19,6 +19,7 @@ const fanoutBatchSize = 100
 type fanoutScope struct {
 	AuthorID, Kind, RealmID, CommunityID string
 	Live, Anonymous, Private             bool
+	IncludeEventConnections              bool
 	PostedAt                             time.Time
 }
 
@@ -147,6 +148,7 @@ func runPostFanout(ctx context.Context, store fanoutStore, job BulkFanoutPayload
 	if rowType == "" {
 		rowType = DefaultFanoutType
 	}
+	scope.IncludeEventConnections = job.NotifyEvent && rowType == DefaultFanoutType && scope.CommunityID == ""
 	followerID := scope.AuthorID
 	at := scope.PostedAt
 	if rowType == CommentFanoutType {
@@ -305,9 +307,11 @@ func (s postgresFanoutStore) recipientPage(ctx context.Context, scope fanoutScop
 		    SELECT entity_id::text COLLATE "C" AS recipient FROM community_member
 		    WHERE realm_id = $1 AND $1 <> ''
 		    UNION SELECT recipient COLLATE "C" FROM followers
+		    UNION SELECT (CASE WHEN c.action_by_id = $2 THEN c.involved_entity_id ELSE c.action_by_id END)::text COLLATE "C"
+		    FROM entity_connection c WHERE $5 AND $2 <> '' AND c.status AND (c.action_by_id=$2 OR c.involved_entity_id=$2)
 		)
 		SELECT recipient FROM recipients WHERE recipient > $3 COLLATE "C"
-		ORDER BY recipient LIMIT $4`, scope.RealmID, followerID, after, limit)
+		ORDER BY recipient LIMIT $4`, scope.RealmID, followerID, after, limit, scope.IncludeEventConnections)
 	if err != nil {
 		return nil, err
 	}

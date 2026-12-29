@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,7 +32,8 @@ type SendPushPayload struct {
 	// How long FCM may hold the message for an unreachable device before
 	// discarding it. 0 keeps FCM's default (up to four weeks) - right for a
 	// message, wrong for a call ring that is pointless seconds later.
-	TTLSeconds int `json:"ttl_seconds"`
+	TTLSeconds    int   `json:"ttl_seconds"`
+	ExpiresAtUnix int64 `json:"expires_at_unix,omitempty"`
 	// Every device of EntityIDs, not only the offline ones. Calls use it: an
 	// app the OS has frozen in the background still holds its live
 	// connection, so it looks online and would otherwise never ring.
@@ -176,6 +178,9 @@ func pruneTokens(ctx context.Context, tokens []string) {
 }
 
 func SendPush(ctx context.Context, payload SendPushPayload) {
+	if payload.ExpiresAtUnix > 0 && time.Now().Unix() >= payload.ExpiresAtUnix {
+		return
+	}
 	if payload.Data["type"] == "community_post_decision" {
 		pool := connections.Pool()
 		if pool == nil {
@@ -248,7 +253,16 @@ func SendPush(ctx context.Context, payload SendPushPayload) {
 		},
 	}
 
-	if payload.TTLSeconds > 0 {
+	if payload.ExpiresAtUnix > 0 {
+		ttl := time.Until(time.Unix(payload.ExpiresAtUnix, 0))
+		if ttl <= 0 {
+			return
+		}
+		message.Android.TTL = &ttl
+		message.APNS = &messaging.APNSConfig{Headers: map[string]string{
+			"apns-expiration": strconv.FormatInt(payload.ExpiresAtUnix, 10),
+		}}
+	} else if payload.TTLSeconds > 0 {
 		ttl := time.Duration(payload.TTLSeconds) * time.Second
 		message.Android.TTL = &ttl
 	}

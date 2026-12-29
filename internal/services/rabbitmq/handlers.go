@@ -86,6 +86,7 @@ type BulkFanoutPayload struct {
 	CommentID       string    `json:"comment_id,omitempty"`
 	AfterRecipient  string    `json:"after_recipient,omitempty"`
 	IndexedAt       time.Time `json:"indexed_at,omitempty"`
+	NotifyEvent     bool      `json:"notify_event,omitempty"`
 }
 
 // Why a row is in someone's feed, stored as newsfeed_index.type and read back
@@ -862,7 +863,16 @@ func BulkFanoutToCache(ctx context.Context, payload BulkFanoutPayload) error {
 	if pool == nil {
 		return errors.New("bulk_fanout_to_cache: postgres is not connected")
 	}
-	return runPostFanout(ctx, postgresFanoutStore{db: pool}, payload, writeFanoutBatch, enqueueFanout)
+	emit := writeFanoutBatch
+	if payload.NotifyEvent && payload.Type == DefaultFanoutType {
+		emit = func(ctx context.Context, at time.Time, rows []feedIndexRow) error {
+			if err := writeFanoutBatch(ctx, at, rows); err != nil {
+				return err
+			}
+			return notifyEventPost(ctx, pool, payload.PostData.ID, at, rows)
+		}
+	}
+	return runPostFanout(ctx, postgresFanoutStore{db: pool}, payload, emit, enqueueFanout)
 }
 
 // mutualConnectionIDs mirrors ConnectionHelpers.get_mutual_connections: the

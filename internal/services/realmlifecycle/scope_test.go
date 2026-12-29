@@ -53,6 +53,25 @@ func TestDeletionRejectsUnsupportedDescendantKinds(t *testing.T) {
 	}
 }
 
+func TestScopeDeletesAnEventConferenceBeforeItsHost(t *testing.T) {
+	stamp := time.Now().UTC()
+	community := fixtureNode("community", "community", "")
+	community.RequestedAt = &stamp
+	event := fixtureNode("event", "event", community.ID)
+	room := fixtureNode("room", "conference", event.ID)
+	scope, err := BuildDeletionScope(DeletionJob{community.ID, stamp}, &community, []RealmNode{community, event, room}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ordered []string
+	for _, node := range scope.Nodes {
+		ordered = append(ordered, node.ID)
+	}
+	if !reflect.DeepEqual(ordered, []string{"room", "event", "community"}) {
+		t.Fatalf("incorrect event cleanup order: %v", ordered)
+	}
+}
+
 func TestScopeServerIncludesPrivateVoiceAndLegacyChildrenButNoOtherRoot(t *testing.T) {
 	stamp := time.Now().UTC()
 	root := fixtureNode("server", "server", "")
