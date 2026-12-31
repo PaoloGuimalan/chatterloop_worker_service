@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -17,6 +18,17 @@ import (
 
 const eventPostNoticeType = "event_post_created"
 
+func communityEventAnnouncementCopy(event, organizer, community string, hostedByCommunity bool) (string, string) {
+	title := strings.Join(strings.Fields(event), " ")
+	if title == "" {
+		title = "New event"
+	}
+	if hostedByCommunity {
+		return title, fmt.Sprintf("Hosted by %s.", community)
+	}
+	return title, fmt.Sprintf("%s is hosting in %s.", organizer, community)
+}
+
 // Recheck the current announcement and audience after indexing a feed page.
 // Personal announcements use the feed. An alert belongs to the hosting realm's audience.
 func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Time, feedRows []feedIndexRow) error {
@@ -25,7 +37,10 @@ func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Ti
 		ids = append(ids, row.RecipientID)
 	}
 	rows, err := db.Query(ctx, `
-		SELECT DISTINCT recipient.id, s.host_entity_id, host.type
+		SELECT DISTINCT recipient.id, s.host_entity_id, host.type, host.entity_id, host.name, s.title,
+			COALESCE(NULLIF(TRIM(organizer_realm.name), ''),
+				NULLIF(TRIM(CONCAT_WS(' ', organizer.first_name, organizer.last_name)), ''),
+				NULLIF(organizer.username, ''), 'A member')
 		FROM event_series s
 		JOIN community_realm event ON event.id=s.realm_id
 		JOIN community_realm host ON host.id=event.parent_id AND host.type IN ('community','page')
@@ -33,6 +48,8 @@ func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Ti
 		JOIN entity_entity recipient ON recipient.id=ANY($2::text[])
 		LEFT JOIN user_account u ON u.entity_id=recipient.id
 		LEFT JOIN community_realm page ON page.entity_id=recipient.id AND page.type='page'
+		LEFT JOIN community_realm organizer_realm ON organizer_realm.entity_id=s.host_entity_id
+		LEFT JOIN user_account organizer ON organizer.entity_id=s.host_entity_id
 		WHERE p.post_id=$1 AND p.content_type='event' AND p.deleted_at IS NULL AND NOT p.is_archived
 		  AND p.approval=1 AND p.privacy_status IN ('public','connections')
 		  AND s.canceled_at IS NULL AND s.access<>'only_me' AND `+realmlifecycle.ActiveRealmSQL("event")+`
@@ -52,18 +69,18 @@ func notifyEventPost(ctx context.Context, db fanoutDB, postID string, at time.Ti
 	defer rows.Close()
 	var notices []mongo.WriteModel
 	var recipients []string
-	var details string
+	title, details := "New event", "Your page announced an event."
 	metadata := map[string]any{"type": eventPostNoticeType, "post_id": postID}
-	const title = "New event"
 	for rows.Next() {
-		var id, sender, hostType string
-		if err := rows.Scan(&id, &sender, &hostType); err != nil {
+		var id, sender, hostType, parentEntity, parentName, eventTitle, organizer string
+		if err := rows.Scan(&id, &sender, &hostType, &parentEntity, &parentName, &eventTitle, &organizer); err != nil {
 			return err
 		}
-		details = "Your page announced an event."
 		if hostType == "community" {
-			details = "Your community announced an event."
-			metadata["community_entity_id"] = sender
+			title, details = communityEventAnnouncementCopy(eventTitle, organizer, parentName, sender == parentEntity)
+			metadata["community_entity_id"] = parentEntity
+			// Keep the announcement in the community notification scope.
+			sender = parentEntity
 		}
 		key := sha256.Sum256([]byte(eventPostNoticeType + "\x00" + postID + "\x00" + id))
 		var documentID primitive.ObjectID
