@@ -56,6 +56,7 @@ func TestDeletionIntegrationPostgresMongoAndExistingMediaPolicy(t *testing.T) {
 	 INSERT INTO community_member(entity_id,realm_id,role_id,added_by_id) VALUES ($2,'realm',1,$2);
 	 INSERT INTO user_account(id,entity_id,profile) VALUES ('account',$2,$5);
 	 INSERT INTO newsfeed_post(post_id,entity_id) VALUES ('outside',$2),('inside',$2),('own',$1);
+	 INSERT INTO newsfeed_mapview(map_view_id,post_id) VALUES ('outside-view','outside'),('inside-view','inside'),('own-view','own');
 	 INSERT INTO newsfeed_posttag(post_id,entity_id) VALUES ('inside',$1);
 	 INSERT INTO newsfeed_postreference(id,reference_id,post_id,reference,reference_media_type) VALUES ('ref','ref','own',$5,'image/jpeg');
 	 INSERT INTO community_invite(id,realm_id,created_by_id,target_entity_id,status) VALUES ('invite','realm',$2,$2,'pending');`,
@@ -126,6 +127,8 @@ func TestDeletionIntegrationPostgresMongoAndExistingMediaPolicy(t *testing.T) {
 		{`SELECT COUNT(*) FROM community_realm WHERE id='realm'`, 0},
 		{`SELECT COUNT(*) FROM newsfeed_post WHERE post_id IN ('inside','own')`, 0},
 		{`SELECT COUNT(*) FROM newsfeed_post WHERE post_id='outside' AND deleted_at IS NULL`, 1},
+		{`SELECT COUNT(*) FROM newsfeed_mapview WHERE post_id IN ('inside','own')`, 0},
+		{`SELECT COUNT(*) FROM newsfeed_mapview WHERE post_id='outside'`, 1},
 		{`SELECT COUNT(*) FROM user_account WHERE id='account'`, 1},
 		{`SELECT COUNT(*) FROM entity_entity WHERE id='11111111-1111-4111-8111-111111111111'`, 1},
 	} {

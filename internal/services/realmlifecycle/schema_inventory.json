@@ -468,6 +468,15 @@
     "policy": "detach_place_owner"
   },
   {
+    "table": "newsfeed_mapview",
+    "column": "post_id",
+    "target": "newsfeed_post",
+    "target_column": "post_id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
     "table": "newsfeed_post",
     "column": "deleted_by_id",
     "target": "entity_entity",

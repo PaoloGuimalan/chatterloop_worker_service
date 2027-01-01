@@ -21,6 +21,7 @@ func TestPurgePostsPostgresPreservesOutsideSourcesReportsAndExistingShareCounts(
 	 CREATE TABLE interests_postinterestlink(post_id text REFERENCES newsfeed_post(post_id));
 	 INSERT INTO entity_entity(id) VALUES ('page-entity'),('person');
 	 INSERT INTO newsfeed_post VALUES ('source','person',NULL,FALSE),('share','page-entity',NOW(),TRUE),('reported','page-entity',NOW(),FALSE);
+	 INSERT INTO newsfeed_mapview VALUES ('source-view','source'),('share-view','share'),('reported-view','reported');
 	 INSERT INTO newsfeed_postreference VALUES ('ref','share','source','post');
 	 INSERT INTO newsfeed_postscore VALUES ('source',2),('share',0);
 	 INSERT INTO newsfeed_activitycount VALUES ('source','share',2),('share','share',0);
@@ -44,5 +45,12 @@ func TestPurgePostsPostgresPreservesOutsideSourcesReportsAndExistingShareCounts(
 	 (SELECT shares_count FROM newsfeed_postscore WHERE post_id='source'),(SELECT count FROM newsfeed_activitycount WHERE post_id='source')`).Scan(&source, &share, &reported, &score, &activity)
 	if err != nil || !source || share || !reported || score != 2 || activity != 2 {
 		t.Fatalf("wrong scoped purge: %v/%v/%v %d/%d %v", source, share, reported, score, activity, err)
+	}
+	var views []string
+	if err := db.QueryRow(ctx, `SELECT array_agg(post_id ORDER BY post_id) FROM newsfeed_mapview`).Scan(&views); err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 2 || views[0] != "reported" || views[1] != "source" {
+		t.Fatalf("wrong map views after scoped purge: %v", views)
 	}
 }

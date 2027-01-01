@@ -61,6 +61,7 @@ func (s SQLStore) purgePostBatch(ctx context.Context, ids []string) error {
 			`DELETE FROM newsfeed_posttag WHERE post_id=ANY($1::text[])`,
 			`DELETE FROM newsfeed_postreference WHERE post_id=ANY($1::text[])`,
 			`DELETE FROM interests_postinterestlink WHERE post_id=ANY($1::text[])`,
+			`DELETE FROM newsfeed_mapview WHERE post_id=ANY($1::text[])`,
 			`DELETE FROM newsfeed_post WHERE post_id=ANY($1::text[])`,
 		} {
 			if _, err := tx.Exec(ctx, statement, removable); err != nil {

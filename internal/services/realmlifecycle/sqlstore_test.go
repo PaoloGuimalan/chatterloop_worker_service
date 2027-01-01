@@ -44,6 +44,8 @@ func scopeDB(t *testing.T) *pgx.Conn {
 	 CREATE TABLE entity_role (id bigint PRIMARY KEY, realm_id text REFERENCES community_realm(id), code text, is_default boolean);
 	 CREATE TABLE community_member (entity_id text REFERENCES entity_entity(id), realm_id text REFERENCES community_realm(id), role_id bigint REFERENCES entity_role(id));
 	 CREATE TABLE newsfeed_post (post_id text PRIMARY KEY, entity_id text REFERENCES entity_entity(id));
+	 CREATE TABLE newsfeed_mapview (map_view_id text PRIMARY KEY,
+	 post_id text NOT NULL UNIQUE REFERENCES newsfeed_post(post_id) DEFERRABLE INITIALLY DEFERRED);
 	 CREATE TABLE newsfeed_posttag (post_id text REFERENCES newsfeed_post(post_id), entity_id text REFERENCES entity_entity(id));`)
 	if err != nil {
 		t.Fatal(err)
