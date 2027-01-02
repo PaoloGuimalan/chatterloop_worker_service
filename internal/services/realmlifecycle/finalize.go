@@ -53,6 +53,15 @@ func (s SQLStore) Finalize(ctx context.Context, scope DeletionScope) error {
 	if remaining {
 		return ErrUnpreparedContent
 	}
+	var travelSchema bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('map_travel') IS NOT NULL`).Scan(&travelSchema); err != nil {
+		return err
+	}
+	if travelSchema {
+		if err := cleanupTravel(ctx, tx, current.EntityIDs); err != nil {
+			return err
+		}
+	}
 	steps := []struct {
 		query string
 		args  []any
@@ -108,13 +117,53 @@ func (s SQLStore) Finalize(ctx context.Context, scope DeletionScope) error {
 			return err
 		}
 	}
-	if err := locked.removeUnreferencedEntities(ctx, current.EntityIDs, scope.RetainEntityIDs); err != nil {
+	if err := locked.removeUnreferencedEntities(ctx, current.EntityIDs, scope.RetainEntityIDs, travelSchema); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-func (s SQLStore) removeUnreferencedEntities(ctx context.Context, ids, retained []string) error {
+func cleanupTravel(ctx context.Context, tx pgx.Tx, entityIDs []string) error {
+	// The worker may start before either of the two additive Django migrations.
+	var postHasTravel bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM pg_attribute WHERE attrelid='newsfeed_post'::regclass
+		AND attname='travel_id' AND NOT attisdropped)`).Scan(&postHasTravel); err != nil {
+		return err
+	}
+	const scopedTravels = `SELECT id FROM map_travel WHERE owner_id=ANY($1::text[])`
+	const scopedVisits = `SELECT id FROM map_visit WHERE owner_id=ANY($1::text[])`
+	const scopedItems = `SELECT id FROM map_item WHERE entity_id=ANY($1::text[])`
+	if _, err := tx.Exec(ctx, scopedTravels+` ORDER BY id FOR UPDATE`, entityIDs); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, scopedItems+` ORDER BY id FOR UPDATE`, entityIDs); err != nil {
+		return err
+	}
+	if postHasTravel {
+		if _, err := tx.Exec(ctx, `UPDATE newsfeed_post SET travel_id=NULL WHERE travel_id IN (`+scopedTravels+`)`, entityIDs); err != nil {
+			return err
+		}
+	}
+	for _, query := range []string{
+		`DELETE FROM map_travel_companions WHERE entity_id=ANY($1::text[]) OR travel_id IN (` + scopedTravels + `)`,
+		`DELETE FROM map_travel_map_items WHERE travel_id IN (` + scopedTravels + `) OR item_id IN (` + scopedItems + `)`,
+		`DELETE FROM map_trip WHERE owner_id=ANY($1::text[])`,
+		`UPDATE map_trip SET start_visit_id=NULL WHERE start_visit_id IN (` + scopedVisits + `)`,
+		`UPDATE map_trip SET end_visit_id=NULL WHERE end_visit_id IN (` + scopedVisits + `)`,
+		`DELETE FROM map_visit WHERE owner_id=ANY($1::text[])`,
+		`UPDATE map_trip SET travel_id=NULL WHERE travel_id IN (` + scopedTravels + `)`,
+		`UPDATE map_visit SET travel_id=NULL WHERE travel_id IN (` + scopedTravels + `)`,
+		`DELETE FROM map_travel WHERE owner_id=ANY($1::text[])`,
+	} {
+		if _, err := tx.Exec(ctx, query, entityIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s SQLStore) removeUnreferencedEntities(ctx context.Context, ids, retained []string, travelSchema bool) error {
 	var manifest []schemaReference
 	if err := json.Unmarshal(inventoryJSON, &manifest); err != nil {
 		return err
@@ -122,6 +171,9 @@ func (s SQLStore) removeUnreferencedEntities(ctx context.Context, ids, retained 
 	var predicates []string
 	for _, ref := range manifest {
 		if ref.Target == "entity_entity" {
+			if !travelSchema && (strings.HasPrefix(ref.Table, "map_travel") || ref.Table == "map_visit" || ref.Table == "map_trip") {
+				continue
+			}
 			if ref.Table == "event_series" {
 				// The worker can roll out before the Django event schema.
 				var schemaReady bool

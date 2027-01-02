@@ -1,5 +1,176 @@
 [
   {
+    "table": "map_travel",
+    "column": "owner_id",
+    "target": "entity_entity",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_visit",
+    "column": "owner_id",
+    "target": "entity_entity",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_trip",
+    "column": "owner_id",
+    "target": "entity_entity",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_travel_companions",
+    "column": "entity_id",
+    "target": "entity_entity",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_travel_companions",
+    "column": "travel_id",
+    "target": "map_travel",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_travel_map_items",
+    "column": "travel_id",
+    "target": "map_travel",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_travel_map_items",
+    "column": "item_id",
+    "target": "map_item",
+    "target_column": "id",
+    "nullable": false,
+    "on_delete": "CASCADE",
+    "policy": "delete_scoped"
+  },
+  {
+    "table": "map_visit",
+    "column": "travel_id",
+    "target": "map_travel",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "detach_travel"
+  },
+  {
+    "table": "map_visit",
+    "column": "place_id",
+    "target": "map_place",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "preserve_place"
+  },
+  {
+    "table": "map_trip",
+    "column": "travel_id",
+    "target": "map_travel",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "detach_travel"
+  },
+  {
+    "table": "map_trip",
+    "column": "start_visit_id",
+    "target": "map_visit",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "detach_visit"
+  },
+  {
+    "table": "map_trip",
+    "column": "end_visit_id",
+    "target": "map_visit",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "detach_visit"
+  },
+  {
+    "table": "newsfeed_post",
+    "column": "travel_id",
+    "target": "map_travel",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "SET_NULL",
+    "policy": "detach_travel"
+  },
+  {
+    "table": "newsfeed_post",
+    "column": "map_place_id",
+    "target": "map_place",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "PROTECT",
+    "policy": "preserve_place"
+  },
+  {
+    "table": "map_item",
+    "column": "place_id",
+    "target": "map_place",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "PROTECT",
+    "policy": "preserve_place"
+  },
+  {
+    "table": "event_series",
+    "column": "place_id",
+    "target": "map_place",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "PROTECT",
+    "policy": "preserve_place"
+  },
+  {
+    "table": "event_series",
+    "column": "map_item_id",
+    "target": "map_item",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "DO_NOTHING",
+    "policy": "preserve_venue_via_trigger"
+  },
+  {
+    "table": "event_occurrence_override",
+    "column": "place_override_id",
+    "target": "map_place",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "PROTECT",
+    "policy": "preserve_place"
+  },
+  {
+    "table": "event_occurrence_override",
+    "column": "map_item_override_id",
+    "target": "map_item",
+    "target_column": "id",
+    "nullable": true,
+    "on_delete": "DO_NOTHING",
+    "policy": "preserve_venue_via_trigger"
+  },
+  {
     "table": "bot_bot",
     "column": "entity_id",
     "target": "entity_entity",

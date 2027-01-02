@@ -31,8 +31,13 @@ func completeInventoryFixture(t *testing.T, db *pgx.Conn) {
 	sort.Strings(names)
 	for _, name := range names {
 		key := "id"
-		if name == "newsfeed_comment" {
+		switch name {
+		case "newsfeed_comment":
 			key = "comment_id"
+		case "event_series":
+			key = "realm_id"
+		case "newsfeed_post":
+			key = "post_id"
 		}
 		if _, err := db.Exec(t.Context(), `CREATE TABLE IF NOT EXISTS `+pgx.Identifier{name}.Sanitize()+` (`+pgx.Identifier{key}.Sanitize()+` text PRIMARY KEY)`); err != nil {
 			t.Fatal(err)
@@ -88,7 +93,21 @@ func TestFinalizePostgresRemovesOnlyScopeAndKeepsRequiredBareIdentity(t *testing
 	 INSERT INTO entity_encryption_configuration(id,entity_id) VALUES ('owned-key','root-e'),('personal-key','person');
 	 UPDATE entity_encryption_configuration SET replaces_id='owned-key' WHERE id='personal-key';
 	 INSERT INTO entity_encryption_configuration_purposes(id,encryptionconfiguration_id) VALUES ('purpose','owned-key');
-	 INSERT INTO user_account(id,entity_id) VALUES ('personal-account','person');`, pgx.QueryExecModeSimpleProtocol, stamp)
+	 INSERT INTO user_account(id,entity_id) VALUES ('personal-account','person');
+	 INSERT INTO map_item(id,entity_id) VALUES ('owned-item','root-e'),('personal-item','person');
+	 INSERT INTO map_travel(id,owner_id) VALUES ('owned-travel','root-e'),('personal-travel','person');
+	 INSERT INTO map_travel_companions(id,travel_id,entity_id)
+	 VALUES ('owned-companion','owned-travel','person'),('scoped-companion','personal-travel','child-e'),
+	        ('personal-companion','personal-travel','person');
+	 INSERT INTO map_travel_map_items(id,travel_id,item_id)
+	 VALUES ('owned-link','owned-travel','personal-item'),('scoped-link','personal-travel','owned-item'),
+	        ('personal-link','personal-travel','personal-item');
+	 INSERT INTO map_visit(id,owner_id,travel_id)
+	 VALUES ('owned-visit','root-e','owned-travel'),('personal-visit','person','personal-travel');
+	 INSERT INTO map_trip(id,owner_id,travel_id,start_visit_id)
+	 VALUES ('owned-trip','root-e','owned-travel','owned-visit'),('personal-trip','person','personal-travel','personal-visit');
+	 INSERT INTO newsfeed_post(post_id,entity_id,travel_id)
+	 VALUES ('retained-post','person','owned-travel');`, pgx.QueryExecModeSimpleProtocol, stamp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +138,15 @@ func TestFinalizePostgresRemovesOnlyScopeAndKeepsRequiredBareIdentity(t *testing
 		{`SELECT COUNT(*) FROM entity_token WHERE id='personal-token'`, 1},
 		{`SELECT COUNT(*) FROM entity_token WHERE id='scoped-token'`, 0},
 		{`SELECT COUNT(*) FROM user_account WHERE id='personal-account'`, 1},
+		{`SELECT COUNT(*) FROM map_travel WHERE id='owned-travel'`, 0},
+		{`SELECT COUNT(*) FROM map_visit WHERE id='owned-visit'`, 0},
+		{`SELECT COUNT(*) FROM map_trip WHERE id='owned-trip'`, 0},
+		{`SELECT COUNT(*) FROM map_travel_companions WHERE id IN ('owned-companion','scoped-companion')`, 0},
+		{`SELECT COUNT(*) FROM map_travel_companions WHERE id='personal-companion'`, 1},
+		{`SELECT COUNT(*) FROM map_travel_map_items WHERE id IN ('owned-link','scoped-link')`, 0},
+		{`SELECT COUNT(*) FROM map_travel_map_items WHERE id='personal-link'`, 1},
+		{`SELECT COUNT(*) FROM map_trip WHERE id='personal-trip' AND travel_id='personal-travel' AND start_visit_id='personal-visit'`, 1},
+		{`SELECT COUNT(*) FROM newsfeed_post WHERE post_id='retained-post' AND travel_id IS NULL`, 1},
 	} {
 		var count int
 		if err := db.QueryRow(ctx, check.query).Scan(&count); err != nil || count != check.want {
